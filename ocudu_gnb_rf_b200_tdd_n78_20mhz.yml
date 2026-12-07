@@ -51,6 +51,7 @@ ru_sdr:
   tx_gain: 85
   rx_gain: 50
   clock: external
+  # sync: external
 
 cell_cfg:
   dl_arfcn: 627340 #B78 3410.1MHz (3400.1-3420.1)
@@ -64,7 +65,7 @@ cell_cfg:
   tdd_ul_dl_cfg:
     dl_ul_tx_period: 10                     # Optional INT (10). Sets the TDD pattern periodicity in slots. The combination of this value and the chosen numerology must lead to a TDD periodicity of 0.5, 0.625, 1, 1.25, 2, 2.5, 3, 4, 5 or 10 milliseconds. Supported: [2 - 80].
     nof_dl_slots: 7                         # Optional INT (6). Number of consecutive full Downlink slots. Supported: [0-80].
-    nof_dl_symbols: 8                       # Optional INT (8). Number of Downlink symbols at the beginning of the slot following full Downlink slots. Supported: [0-13].
+    nof_dl_symbols: 0                       # Optional INT (8). Number of Downlink symbols at the beginning of the slot following full Downlink slots. Supported: [0-13].
     nof_ul_slots: 2                         # Optional INT (3). Number of consecutive full Uplink slots. Supported: [0 - 80].
     nof_ul_symbols: 2 
 
@@ -76,13 +77,11 @@ cell_cfg:
     max_nof_harq_retxs: 0
 
   pdsch:
-    min_ue_mcs: 27  # Optional UINT (0). Sets a minimum PDSCH MCS value to be used for all UEs. Supported: [0 - 28].
-    max_ue_mcs: 27  # Optional UINT (28). Sets a maximum PDSCH MCS value to be used for all UEs. Supported: [0 - 28].
+    min_ue_mcs: 10  # Optional UINT (0). Sets a minimum PDSCH MCS value to be used for all UEs. Supported: [0 - 28].
+    max_ue_mcs: 10  # Optional UINT (28). Sets a maximum PDSCH MCS value to be used for all UEs. Supported: [0 - 28].
     nof_harqs: 16                           # Optional UNIT (16). Sets the number of Downlink HARQ processes. Supported [2, 4, 6, 8, 10, 12, 16].
     max_nof_harq_retxs: 0                   # Optional UINT (4). Sets the maximum number times a DL HARQ can be retransmitted before it is discarded. Supported: [0 - 4].
     mcs_table: qam256                        # Optional TEXT (qam64). Sets the MCS table to use for PDSCH. Supported: [qam64, qam256].
-    # min_rb_size: 1                          # Optional UINT (1). Sets the minimum RB size for the UE PDSCH resource allocation. Supported: [1 - 275].
-    # max_rb_size: 51
 log:
   filename: /tmp/gnb.log
   all_level: warning
@@ -99,8 +98,22 @@ pcap:
   ngap_filename: /tmp/gnb_ngap.pcap
 
 metrics:
-  autostart_stdout_metrics: true  
-  enable_log: true  
-  # enable_json: true    
-  # addr: 127.0.0.1        # Metrics-server IP
-  # port: 55555             # Metrics-server Port
+  autostart_stdout_metrics: true
+  enable_json: true
+  enable_log: true
+  layers:                    # Enable metrics per layer
+    enable_executor: false    # false to disable
+    enable_app_usage: false   # false to disable
+    enable_ngap: true        # false to disable
+    enable_rrc: true         # false to disable
+    enable_e1ap: false        # false to disable
+    enable_pdcp: false        # false to disable
+    enable_sched: true       # false to disable
+    enable_rlc: false         # false to disable
+    enable_mac: true         # false to disable
+    enable_du_low: true      # false to disable
+    enable_ru: true          # false to disable
+remote_control:
+  bind_addr: 0.0.0.0
+  port: 8001
+  enabled: true

@@ -1,0 +1,14 @@
+[Unit]
+Description=OCUDU gNB service (custom scheduler build)
+# Both services drive the same B200. Starting one stops the other.
+Conflicts=gnb.service
+
+[Service]
+Type=simple
+StandardOutput=journal
+ExecStart=/usr/bin/stdbuf -oL -eL /home/eric/ocudu/build/apps/gnb/gnb -c /home/eric/OTA-Radar-5G-Trials/custSched/ocudu_gnb_rf_b200_tdd_n78_20mhz.yml -c /home/eric/OTA-Radar-5G-Trials/custSched/custom_sched.yml
+#Restart=on-failure
+#RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

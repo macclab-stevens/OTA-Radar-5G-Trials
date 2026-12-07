@@ -1,0 +1,60 @@
+# Custom per-slot scheduler table. Loaded after the base gNB config (second -c), so it only adds the policy.
+#
+# TDD pattern of the base config (30 kHz SCS, 20 slots per frame, 10-slot TDD period):
+#   slots 0-6  and 10-16 : full DL  -> valid dl_table slots
+#   slots 7    and 17    : 2 UL symbols at the end, no DL symbols
+#   slots 8-9  and 18-19 : full UL  -> valid ul_table slots
+#
+# RNTIs: the first UE to attach is usually 0x4601, the second 0x4602, and so on. Check the gNB log or metrics
+# for the RNTI, since a UE takes a new one each time it re-attaches.
+#
+# Optional per-entry grant fields (the scheduler decides any field left out):
+#   nof_rbs:  number of RBs of the grant. Without it, the free RBs are shared evenly among the slot's grants.
+#   rb_start: first RB of the grant (needs nof_rbs). 20 MHz @ 30 kHz has RBs 0-50.
+#             A grant whose RBs overlap SSB/SIB1/CSI-RS or another grant is skipped and logged, not moved.
+#   mcs:      MCS index. Overrides link adaptation and pdsch min_ue_mcs/max_ue_mcs. qam256 table: 0-27.
+#   rbgs:     non-contiguous RBs as RBG indices (resource allocation type 0). Instead of rb_start/nof_rbs.
+#             51 RBs with rbg_size config1 -> 13 RBGs of 4 RBs: RBG k = RBs [4k, 4k+3], RBG 12 = RBs 48-50.
+#             Needs pdsch resource_allocation type0 or dynamic_switch (set below). Right after attach, until the
+#             UE capabilities arrive, the UE uses type 1 and rbgs entries are skipped.
+#   symbols:  PDSCH OFDM symbols as [start, stop), stop excluded. [2, 8] = symbols 2-7. Default: [2, 14] (full slot).
+#             Type A mapping: start 0-2 (your CORESET takes 0-1, so use 2), at least 3 symbols, stop <= 14.
+#             Each distinct range becomes a row of the UE's TDRA list at attach (max 14 ranges).
+# Examples: - { slot: 0, rnti: any, rb_start: 0, nof_rbs: 20, mcs: 15 }
+#           - { slot: 2, rnti: any, rbgs: [0, 1, 2], symbols: [2, 8] }    # RBs 0-11, symbols 2-7
+#           - { slot: 1, rnti: any, rbgs: [0, 1, 2, 7, 8, 9] }      # RBs 0-11 and 28-39, gap 12-27
+cell_cfg:
+  pdsch:
+    # Lets one table mix contiguous (rb_start/nof_rbs) and non-contiguous (rbgs) grants. The UE supports it.
+    resource_allocation: dynamic_switch
+  scheduler:
+    policy:
+      custom_sched:
+        direction: dl          # dl | ul | both
+        mode: strict           # strict: only listed UEs get new data in a slot. hint: listed UEs first, others fill.
+        fallback: qos          # qos | rr. Used for SRBs, for UL while direction is dl, and to fill gaps in hint mode.
+        period_slots: 20       # 1 radio frame
+        runtime_control: true  # custsched_ctl.py (incl. its banner command) may replace this table while the gNB runs
+        # Symbol ranges runtime tables may use, on top of the ones in dl_table (the UE gets them at attach):
+        # extra_symbols:
+        #   - { start: 2, stop: 8 }
+        dl_table:
+          # UE 0x4601: first half of each DL burst.
+          - { slot: 0, rnti: any }   # exact RBs [0,20), MCS 15
+          - { slot: 1, rnti: any }                         # 10 RBs, scheduler picks where
+          - { slot: 2, rnti: any }     
+          - { slot: 3,  rnti: any }
+          # Slots 10-13: RBGs 0-3 + 9-12 = RBs 0-15 + 36-50, gap 16-35. RBG indices start at 0 (valid 0-12).
+          # Symbol test (slots 0-3 use the full slot 2-13 as the control):
+          #   slot 10 = symbols 2-4 (3, the minimum), 11 = 2-7, 12 = 2-10, 13 = 2-12.
+          - { slot: 10, rnti: any, rbgs: [0, 1, 2, 3, 9, 10, 11, 12], mcs: 15, symbols: [2, 5] }
+          - { slot: 11, rnti: any, rbgs: [0, 1, 2, 3, 9, 10, 11, 12], mcs: 15, symbols: [2, 8] }
+          - { slot: 12, rnti: any, rbgs: [0, 1, 2, 3, 9, 10, 11, 12], mcs: 15, symbols: [2, 11] }
+          - { slot: 13, rnti: any, rbgs: [0, 1, 2, 3, 9, 10, 11, 12], mcs: 15, symbols: [2, 13] }
+          # UE 0x4602: second half of each DL burst.
+          # - { slot: 4,  rnti: any }
+          # - { slot: 5,  rnti: any }
+          # - { slot: 6,  rnti: any }
+          - { slot: 14, rnti: any }
+          - { slot: 15, rnti: any }
+          - { slot: 16, rnti: any }

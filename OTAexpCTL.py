@@ -14,7 +14,9 @@ import random
 
 #Files
 gnbConfigDFLT ="/home/eric/srsRAN_Project/configs/00101__gnb_rf_b200_tdd_n78_20mhz.yml"
-gnbConfigRadar ="/home/eric/srsRAN_Project/configs/radar_00101__gnb_rf_b200_tdd_n78_20mhz.yml"
+# Live gNB config (the one gnb.service loads). PDSCH min/max MCS in here is what
+# the sweep rewrites every 10 runs.
+gnbConfigRadar ="/home/eric/OTA-Radar-5G-Trials/ocudu_gnb_rf_b200_tdd_n78_20mhz.yml"
 
 
 #Bash Commands
@@ -886,10 +888,16 @@ def main():
     parser = argparse.ArgumentParser(description='OTA Experiment Control Script')
     parser.add_argument('-f', '--folder', type=str, required=True,
                         help='Folder name (relative to ~/OTA-Experiment-Runs) or absolute path')
-    parser.add_argument('-n', '--n-repeats', type=int, default=100,
-                        help='Number of repeats (default: 100)')
+    parser.add_argument('-n', '--n-repeats', type=int, default=20,
+                        help='Repeats per (pulse-width, MCS) cell (default: 20)')
+    parser.add_argument('--pw-us', type=str, default=None,
+                        help='Comma-separated pulse widths in µs. Default: 10 log-spaced '
+                             'values from 10 to 500 µs (10,15,24,37,57,88,136,210,324,500)')
     parser.add_argument('--harq-analysis', action='store_true', default=False,
                         help='Run batch HARQ analysis on saved gNB logs after all runs complete')
+    parser.add_argument('--keep-local', action='store_true', default=False,
+                        help='Keep each run folder on the M70q after NAS sync '
+                             '(default: delete local copy once rsync succeeds)')
     parser.add_argument('--direction', choices=['ul', 'dl', 'both'], default='dl',
                         help='iperf3 traffic direction: dl (default), ul, or both')
     args = parser.parse_args()
@@ -927,34 +935,53 @@ def main():
     UE = AndroidController()
     stop_requested = False
 
-    # ==================== PDSCH MCS SWEEP (DL) ====================
-    # Sweep PDSCH MCS 27 → 0, radar params fixed, 100 repeats per MCS level
+    # ============ PULSE-WIDTH × PDSCH-MCS SWEEP (DL) ============
+    # Outer: radar pulse width (log-spaced 10–500 µs). Inner: PDSCH MCS 27 → 0
+    # (both min/max pinned). n_repeats per (PW, MCS) cell. PRF/gain fixed.
+    if args.pw_us:
+        pw_us_values = [float(x) for x in args.pw_us.split(',') if x.strip()]
+    else:
+        # 10 logarithmically-spaced pulse widths, 10 µs → 500 µs
+        pw_us_values = [round(v) for v in np.logspace(np.log10(10), np.log10(500), 10)]
     mcs_values    = list(range(27, -1, -1))   # [27, 26, ..., 0]
-    n_repeats     = args.n_repeats            # default 100
-    total_runs    = len(mcs_values) * n_repeats
+    n_repeats     = args.n_repeats            # default 20
+    total_runs    = len(pw_us_values) * len(mcs_values) * n_repeats
     iteration_count = 0
     run_durations = []
 
-    print(f"\nPDSCH MCS Sweep Configuration (DL):")
+    print(f"\nPulse-Width × MCS Sweep Configuration (DL):")
+    print(f"  Pulse widths (µs): {pw_us_values}")
     print(f"  MCS sweep:  {mcs_values[0]} → {mcs_values[-1]}")
-    print(f"  Repeats per MCS: {n_repeats}")
-    print(f"  Total runs: {total_runs}  ({len(mcs_values)} MCS × {n_repeats} repeats)")
-    print(f"  PRF:   {radarData['prf']} Hz  |  PW: {radarData['PW']*1e6:.0f} µs  |  Gain: {radarData['gain']} dB")
+    print(f"  Repeats per (PW, MCS): {n_repeats}")
+    print(f"  Total runs: {total_runs}  "
+          f"({len(pw_us_values)} PW × {len(mcs_values)} MCS × {n_repeats} repeats)")
+    print(f"  PRF:   {radarData['prf']} Hz  |  Gain: {radarData['gain']} dB")
+
+    # Pin PDSCH MCS to the sweep start value (27) before the first gNB launch,
+    # so the very first run uses the intended MCS instead of whatever was left
+    # in the config. The loop then re-pins (and decrements) it each MCS block.
+    update_yaml_parameter(gnbConfigRadar, "cell_cfg.pdsch.min_ue_mcs", mcs_values[0])
+    update_yaml_parameter(gnbConfigRadar, "cell_cfg.pdsch.max_ue_mcs", mcs_values[0])
 
     try:
+      for pw_us in pw_us_values:
+        radarData['PW'] = pw_us * 1e-6          # radarTX --pulse-width is in seconds
+        print(f"\n{'@'*70}")
+        print(f"RADAR PULSE WIDTH = {pw_us:g} µs   (PRF {radarData['prf']} Hz)")
+        print(f"{'@'*70}")
         for mcs in mcs_values:
             # Only pin PDSCH — this is a DL-only test
             update_yaml_parameter(gnbConfigRadar, "cell_cfg.pdsch.min_ue_mcs", mcs)
             update_yaml_parameter(gnbConfigRadar, "cell_cfg.pdsch.max_ue_mcs", mcs)
             print(f"\n{'#'*70}")
-            print(f"PDSCH MCS = {mcs}  ({n_repeats} repeats)")
+            print(f"PW {pw_us:g} µs  |  PDSCH MCS = {mcs}  ({n_repeats} repeats)")
             print(f"{'#'*70}")
 
             for repeat in range(n_repeats):
                 iteration_count += 1
                 run_log_dir = set_log_dir(experiment_dir, iteration_count)
                 print(f"\n{'='*70}")
-                print(f"Run {iteration_count}/{total_runs}  |  MCS {mcs}  |  Repeat {repeat + 1}/{n_repeats}")
+                print(f"Run {iteration_count}/{total_runs}  |  PW {pw_us:g}µs  |  MCS {mcs}  |  Repeat {repeat + 1}/{n_repeats}")
                 print(f"Saving to: {run_log_dir}")
                 print(f"{'='*70}\n")
 
@@ -993,7 +1020,10 @@ def main():
                 except Exception as e:
                     print(f"HARQ analysis failed: {e}")
 
-                # Sync this run's folder to NAS:/OTA/<experiment_name>/
+                # Sync this run's folder to NAS:/OTA/<experiment_name>/, then delete
+                # the local copy so the M70q doesn't fill up. The local folder is
+                # ONLY removed after rsync reports success, so a failed transfer
+                # never loses data (it stays local for the next run to catch).
                 nas_dest = f"nas:~/OTA/{args.folder}/{os.path.relpath(run_log_dir, os.path.dirname(experiment_dir))}/"
                 try:
                     rsync_result = subprocess.run(
@@ -1002,10 +1032,16 @@ def main():
                     )
                     if rsync_result.returncode == 0:
                         print(f"Synced run {iteration_count} → {nas_dest}")
+                        if not args.keep_local:
+                            try:
+                                shutil.rmtree(run_log_dir)
+                                print(f"Removed local {run_log_dir} (kept on NAS)")
+                            except Exception as e:
+                                print(f"Could not remove local {run_log_dir}: {e}")
                     else:
-                        print(f"NAS sync warning: {rsync_result.stderr[:200]}")
+                        print(f"NAS sync warning (kept local): {rsync_result.stderr[:200]}")
                 except Exception as e:
-                    print(f"NAS sync failed: {e}")
+                    print(f"NAS sync failed (kept local): {e}")
 
                 if stop_requested:
                     print("Keyboard interrupt received. Exiting after current run.")
